@@ -110,6 +110,15 @@
     text-decoration: none; text-align: center; width: 100%; border: 0;
   }
   .bookbtn:active { background: #ffb020; }
+  .sharebtn {
+    display: flex; align-items: center; justify-content: center; gap: 8px;
+    min-height: 44px; border-radius: 12px; padding: 10px 14px; margin-top: 8px;
+    background: transparent; border: 1px solid #2b3d5e; color: #ffb020;
+    font-weight: 700; font-size: 14px; text-align: center; width: 100%;
+  }
+  .sharebtn:active { border-color: #ffa31a; color: #ffa31a; }
+  #resultsCard { margin-top: 4px; }
+  #results .row { padding-left: 2px; padding-right: 2px; }
 
   /* listas por grupo — fechadas, abrem no toque (nada de parede de itens) */
   .grouptitle { font-size: 12.5px; font-weight: 700; color: #8b98ad; margin: 20px 2px 10px; }
@@ -281,6 +290,11 @@
     </div>
 
     <div class="card answer" id="answer" aria-live="polite" hidden></div>
+
+    <div id="resultsCard" hidden>
+      <p class="label" id="resultsLabel"></p>
+      <div class="rows" id="results"></div>
+    </div>
 
     <div id="moreCard" hidden>
       <p class="label">Também pode ser</p>
@@ -9411,6 +9425,7 @@ function answerHTML(r){
          '<div class="source"><p class="srclabel">Trecho do livro · '+pageLabel(r.pg)+'</p>' +
          '<blockquote>“'+r.ex+'”</blockquote>' +
          '<button type="button" class="bookbtn" data-book="'+RULES.indexOf(r)+'">Ver no livro</button>' +
+         '<button type="button" class="sharebtn" data-share="'+RULES.indexOf(r)+'">Copiar link desta regra</button>' +
          '</div>';
 }
 function rowHTML(r, i){
@@ -9471,11 +9486,15 @@ function showPopular(){
   $("popular").hidden = false;
   $("answer").hidden = true;
   $("moreCard").hidden = true;
+  $("resultsCard").hidden = true;
+  document.title = "IPSC Regras";
 }
 function showAnswer(r){
   $("popular").hidden = true;
+  $("resultsCard").hidden = true;
   $("answer").hidden = false;
   $("answer").innerHTML = answerHTML(r);
+  document.title = ruleLabel(r) + " — " + r.q + " · IPSC Regras";
 }
 function showNoMatch(){
   $("popular").hidden = true;
@@ -9485,8 +9504,54 @@ function showNoMatch(){
     '<h2>Tenta com outras palavras</h2>' +
     '<p class="body">Exemplos: “arma caiu”, “pé fora da linha”, “dedo no gatilho”, “popper não caiu” — ou busca pelo número da regra, tipo 10.5.3.</p>';
   $("moreCard").hidden = true;
+  $("resultsCard").hidden = true;
+  document.title = "IPSC Regras";
 }
-function runSearch(){
+/* Busca ampla/curta ("DQ", "penalidade", "arma"...) não tem uma resposta
+   única: mostra a lista ranqueada com a contagem, em vez de um cartão só
+   como se fosse a resposta completa. Pergunta específica (número da regra,
+   título exato, frase em linguagem natural, "180") continua no cartão. */
+var BROAD = {dq:1, penalidade:1, penalidades:1, pontos:1, pontuacao:1,
+             pista:1, equipamento:1, divisao:1, divisoes:1, arbitragem:1};
+function isBroadSearch(q, res){
+  if(!res.length) return false;
+  var qn = norm(q), toks = tokens(q);
+  if(res[0]._r === qn) return false;          /* número exato da regra */
+  if(res[0]._q === qn) return false;          /* título exato */
+  if(BROAD[qn]) return true;
+  if(toks.indexOf("dq") > -1 && toks.length <= 2 &&
+     toks.every(function(t){ return t === "dq" || /^(quais|lista|todas|todos)$/.test(t); }))
+    return true;
+  if(toks.length === 1 && !/^\d+$/.test(toks[0]) && res.length >= 12) return true;
+  return false;
+}
+var lastResults = [], resultsShownAll = false;
+function showResults(q, res){
+  lastResults = res;
+  resultsShownAll = false;
+  $("popular").hidden = true;
+  $("answer").hidden = true;
+  $("moreCard").hidden = true;
+  $("resultsCard").hidden = false;
+  $("resultsLabel").textContent =
+    res.length + (res.length === 1 ? " resultado" : " resultados") +
+    " para \u201C" + q.trim() + "\u201D — toca numa regra pra abrir";
+  document.title = "IPSC Regras";
+  renderResults();
+}
+function renderResults(){
+  var limit = resultsShownAll ? lastResults.length : Math.min(30, lastResults.length);
+  var html = lastResults.slice(0, limit).map(function(r){
+    return rowHTML(r, RULES.indexOf(r));
+  }).join("");
+  if(lastResults.length > limit){
+    html += '<button type="button" class="row" data-more-results="1">' +
+      '<span><span class="t">Mostrar todas as ' + lastResults.length + ' regras</span></span>' +
+      '<span class="chev">+</span></button>';
+  }
+  $("results").innerHTML = html;
+}
+function renderSearch(){
   var q = $("q").value;
   $("clear").classList.toggle("show", !!q);
   if(currentTab !== "buscar") setTab("buscar");
@@ -9496,13 +9561,20 @@ function runSearch(){
   }
   var res = search(q);
   if(!res.length){ showNoMatch(); return; }
+  if(isBroadSearch(q, res)){ showResults(q, res); return; }
   showAnswer(res[0]);
   var rest = res.slice(1, 4);
   $("moreCard").hidden = !rest.length;
   $("more").innerHTML = rest.map(function(r){ return rowHTML(r, RULES.indexOf(r)); }).join("");
 }
-function pick(i){
+/* digitar atualiza a URL sem empilhar histórico a cada tecla */
+function runSearch(){
+  renderSearch();
+  scheduleSearchRoute();
+}
+function pick(i, opts){
   var r = RULES[i];
+  if(!r) return;
   setTab("buscar");
   $("q").value = r.q;
   $("clear").classList.add("show");
@@ -9510,7 +9582,172 @@ function pick(i){
   var res = search(r.q).filter(function(x){ return x !== r; }).slice(0,3);
   $("moreCard").hidden = !res.length;
   $("more").innerHTML = res.map(function(x){ return rowHTML(x, RULES.indexOf(x)); }).join("");
-  window.scrollTo({top:0, behavior:"smooth"});
+  if(!opts || opts.push !== false)
+    syncRoute({mode:currentMode, ruleIdx:i}, true);
+  if(!opts || opts.scroll !== false)
+    window.scrollTo({top:0, behavior:"smooth"});
+}
+
+/* ---------- link compartilhável + Voltar/Avançar ----------
+   O estado mora no hash, que funciona em site estático (GitHub Pages):
+     #/handgun                                  tela inicial da modalidade
+     #/handgun/busca/DQ                         busca
+     #/handgun/cat/dq                           categoria aberta
+     #/handgun/regra/10.5.3/arma-caiu-no-chao   regra aberta (link direto)
+   O slug do título desambigua regras com o mesmo número (glossário,
+   apêndices) dentro da modalidade. */
+function slug(s){ return norm(s).replace(/ /g, "-"); }
+var currentRoute = null, lastBuscarRoute = null, lastHash = "";
+var pendingSearchRoute = null, searchRouteTimer = null;
+function hashForState(st){
+  var h = "#/" + st.mode;
+  if(st.ruleIdx != null){
+    var r = MODES[st.mode].rules[st.ruleIdx];
+    return h + "/regra/" + encodeURIComponent(r.rule) + "/" + slug(r.q);
+  }
+  if(st.tab) return h + "/cat/" + st.tab;
+  if(st.q) return h + "/busca/" + encodeURIComponent(st.q);
+  return h;
+}
+function parseHash(){
+  var parts = (location.hash || "").replace(/^#\/?/, "").split("/");
+  var mode = parts[0];
+  if(!MODES[mode]) return null;
+  if(parts[1] === "regra"){
+    var rule = "", sl = "";
+    try { rule = decodeURIComponent(parts[2] || ""); } catch(e){ rule = parts[2] || ""; }
+    sl = parts[3] || "";
+    var list = MODES[mode].rules, idx = -1, only = -1, count = 0;
+    list.forEach(function(r, i){
+      if(r.rule === rule){
+        count++; only = i;
+        if(slug(r.q) === sl) idx = i;
+      }
+    });
+    if(idx < 0 && count === 1) idx = only;
+    if(idx < 0) return {mode:mode, invalid:true};
+    return {mode:mode, ruleIdx:idx};
+  }
+  if(parts[1] === "busca"){
+    var q = "";
+    try { q = decodeURIComponent(parts.slice(2).join("/")); }
+    catch(e){ q = parts.slice(2).join("/"); }
+    return {mode:mode, q:q};
+  }
+  if(parts[1] === "cat" && /^(dq|pen|pontos|pista|equip)$/.test(parts[2] || ""))
+    return {mode:mode, tab:parts[2]};
+  return {mode:mode};
+}
+function syncRoute(st, push){
+  if(push) flushSearchRoute();
+  var hash = hashForState(st);
+  currentRoute = st;
+  if(!st.tab) lastBuscarRoute = st;
+  if(hash === location.hash){ lastHash = hash; return; }
+  lastHash = hash;
+  try {
+    if(push){
+      /* guarda a rolagem da tela atual pra o Voltar voltar no mesmo ponto */
+      history.replaceState({scroll:window.scrollY || 0}, "", location.hash || hash);
+      history.pushState({scroll:0}, "", hash);
+    } else {
+      history.replaceState({scroll:window.scrollY || 0}, "", hash);
+    }
+  } catch(e){
+    /* file:// e afins: pushState pode ser bloqueado; hash ainda navega */
+    if(push) location.hash = hash;
+  }
+}
+function scheduleSearchRoute(){
+  var q = $("q").value;
+  pendingSearchRoute = q.trim() ? {mode:currentMode, q:q} : {mode:currentMode};
+  if(searchRouteTimer) clearTimeout(searchRouteTimer);
+  searchRouteTimer = setTimeout(flushSearchRoute, 250);
+}
+function flushSearchRoute(){
+  if(searchRouteTimer){ clearTimeout(searchRouteTimer); searchRouteTimer = null; }
+  if(!pendingSearchRoute) return;
+  var st = pendingSearchRoute;
+  pendingSearchRoute = null;
+  syncRoute(st, false);
+}
+function applyRoute(st, scrollY){
+  pendingSearchRoute = null;
+  if(st.mode !== currentMode) setMode(st.mode, {keepState:true});
+  if(st.ruleIdx != null){
+    pick(st.ruleIdx, {push:false, scroll:false});
+  } else if(st.tab){
+    setTab(st.tab);
+    document.title = "IPSC Regras";
+  } else {
+    setTab("buscar");
+    $("q").value = st.q || "";
+    renderSearch();
+  }
+  currentRoute = st;
+  if(!st.tab) lastBuscarRoute = st;
+  window.scrollTo(0, scrollY || 0);
+}
+function onRouteChange(e){
+  if(location.hash === lastHash) return;
+  lastHash = location.hash;
+  var st = parseHash();
+  if(!st || st.invalid){
+    var mode = st && MODES[st.mode] ? st.mode : "handgun";
+    applyRoute({mode:mode}, 0);
+    syncRoute({mode:mode}, false);
+    return;
+  }
+  applyRoute(st, e && e.state && e.state.scroll);
+}
+window.addEventListener("popstate", onRouteChange);
+window.addEventListener("hashchange", onRouteChange);
+function initRoute(){
+  var st = parseHash();
+  if(st && !st.invalid){
+    lastHash = location.hash;
+    applyRoute(st, 0);
+    return;
+  }
+  var mode = st && MODES[st.mode] ? st.mode : "handgun";
+  if(mode !== currentMode) setMode(mode, {keepState:true});
+  $("q").value = "";
+  setTab("buscar");
+  renderSearch();
+  syncRoute({mode:mode}, false);
+}
+function shareRule(i, btn){
+  var r = RULES[i];
+  if(!r) return;
+  var url = location.href.split("#")[0] +
+            hashForState({mode:currentMode, ruleIdx:i});
+  var done = function(){
+    if(!btn) return;
+    var old = btn.textContent;
+    btn.textContent = "Link copiado \u2713";
+    setTimeout(function(){ btn.textContent = old; }, 2000);
+  };
+  if(navigator.share){
+    navigator.share({title:ruleLabel(r) + " — " + r.q, text:r.q, url:url})
+      .then(done, function(){});
+    return;
+  }
+  if(navigator.clipboard && navigator.clipboard.writeText){
+    navigator.clipboard.writeText(url).then(done, function(){ copyFallback(url, done); });
+    return;
+  }
+  copyFallback(url, done);
+}
+function copyFallback(text, done){
+  var ta = document.createElement("textarea");
+  ta.value = text;
+  ta.style.position = "fixed";
+  ta.style.opacity = "0";
+  document.body.appendChild(ta);
+  ta.select();
+  try { document.execCommand("copy"); } catch(e){}
+  ta.remove();
+  done();
 }
 
 /* Categorias em grupos fechados: a lista só aparece quando a pessoa
@@ -9774,7 +10011,7 @@ var MODES = {
     src:"Resumo + trecho curto do livro oficial Mini Rifle 2026 (CBTP). Na dúvida, vale o livro e o RO/RM da prova."
   }
 };
-function setMode(mode){
+function setMode(mode, opts){
   if(!MODES[mode] || mode === currentMode) return;
   currentMode = mode;
   var m = MODES[mode];
@@ -9785,9 +10022,11 @@ function setMode(mode){
   $("subtitle").textContent = m.sub;
   $("srcText").textContent = m.src;
   $("srcBook").href = m.book;
+  if(opts && opts.keepState) return;
   $("q").value = "";
   setTab("buscar");
-  runSearch();
+  renderSearch();
+  syncRoute({mode:mode}, true);
 }
 
 var currentTab = "buscar";
@@ -9825,12 +10064,27 @@ document.querySelector(".modes").addEventListener("click", function(e){
 });
 $("q").addEventListener("input", runSearch);
 $("clear").addEventListener("click", function(){
-  $("q").value = ""; runSearch(); $("q").focus();
+  $("q").value = ""; renderSearch();
+  syncRoute({mode:currentMode}, true);
+  $("q").focus();
 });
 document.querySelector(".cats").addEventListener("click", function(e){
   var b = e.target.closest("button[data-tab]"); if(!b) return;
   /* tocar de novo na categoria aberta volta pra resposta */
-  setTab(currentTab === b.dataset.tab ? "buscar" : b.dataset.tab);
+  var tab = currentTab === b.dataset.tab ? "buscar" : b.dataset.tab;
+  setTab(tab);
+  if(tab === "buscar"){
+    var back = lastBuscarRoute && lastBuscarRoute.mode === currentMode
+               ? lastBuscarRoute : null;
+    if(!back){ $("q").value = ""; renderSearch(); back = {mode:currentMode}; }
+    document.title = back.ruleIdx != null
+      ? ruleLabel(RULES[back.ruleIdx]) + " — " + RULES[back.ruleIdx].q + " · IPSC Regras"
+      : "IPSC Regras";
+    syncRoute(back, true);
+  } else {
+    document.title = "IPSC Regras";
+    syncRoute({mode:currentMode, tab:tab}, true);
+  }
 });
 /* um grupo aberto por vez */
 $("groups").addEventListener("toggle", function(e){
@@ -9840,6 +10094,10 @@ $("groups").addEventListener("toggle", function(e){
   });
 }, true);
 document.addEventListener("click", function(e){
+  var more = e.target.closest("[data-more-results]");
+  if(more){ resultsShownAll = true; renderResults(); return; }
+  var share = e.target.closest("button[data-share]");
+  if(share){ shareRule(parseInt(share.dataset.share, 10), share); return; }
   var row = e.target.closest(".row[data-i]"); if(!row) return;
   pick(parseInt(row.dataset.i, 10));
 });
@@ -9924,7 +10182,7 @@ document.addEventListener("click", function(e){
   openBook(RULES[parseInt(b.dataset.book, 10)]);
 });
 
-runSearch();
+initRoute();
 </script>
 </body>
 </html>
